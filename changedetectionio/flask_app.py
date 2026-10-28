@@ -276,8 +276,15 @@ def init_app_secret(datastore_path):
 
 @app.template_global()
 def get_darkmode_state():
-    css_dark_mode = request.cookies.get('css_dark_mode', 'false')
-    return 'true' if css_dark_mode and strtobool(css_dark_mode) else 'false'
+    # No cookie means the user never toggled the theme - 'auto' lets the CSS follow
+    # the device's prefers-color-scheme. The cookie, once set, always wins.
+    css_dark_mode = request.cookies.get('css_dark_mode')
+    if not css_dark_mode:
+        return 'auto'
+    try:
+        return 'true' if strtobool(css_dark_mode) else 'false'
+    except ValueError:
+        return 'auto'
 
 
 @app.template_global()
@@ -967,7 +974,7 @@ def changedetection_app(config=None, datastore_o=None):
     watch_api.add_resource(
         SystemInfo,
         '/api/v1/systeminfo',
-        resource_class_kwargs={'datastore': datastore, 'update_q': update_q},
+        resource_class_kwargs={'datastore': datastore, 'update_q': update_q, 'new_version_available': app.config['NEW_VERSION_AVAILABLE']},
     )
 
     watch_api.add_resource(Import, '/api/v1/import', resource_class_kwargs={'datastore': datastore})
@@ -1792,10 +1799,13 @@ def ticker_thread_check_time_launch_checks():
                     continue
 
             # If they supplied an individual entry minutes to threshold.
+            # A watch that opted out of the defaults but has no interval of its own (all None/0, e.g. from
+            # an import, restore or hand-edited watch.json) must fall back to the system default,
+            # otherwise threshold is 0 and it is rechecked on every scheduler pass.
             threshold = (
                 recheck_time_system_seconds
                 if watch.get('time_between_check_use_default')
-                else watch.threshold_seconds()
+                else watch.threshold_seconds() or recheck_time_system_seconds
             )
 
             # #580 - Jitter plus/minus amount of time to make the check seem more random to the server

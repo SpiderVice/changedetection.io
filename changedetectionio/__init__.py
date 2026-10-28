@@ -2,7 +2,7 @@
 
 # Read more https://github.com/dgtlmoon/changedetection.io/wiki
 # Semver means never use .01, or 00. Should be .1.
-__version__ = '0.60.9-svdev'
+__version__ = '0.60.10-svdev'
 
 from changedetectionio.strtobool import strtobool
 from json.decoder import JSONDecodeError

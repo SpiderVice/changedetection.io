@@ -13,6 +13,7 @@ from changedetectionio.content_fetchers import SCREENSHOT_MAX_HEIGHT_DEFAULT, vi
     SCREENSHOT_MAX_TOTAL_HEIGHT, FAVICON_FETCHER_JS
 from changedetectionio import gc_debounce
 from changedetectionio.content_fetchers.base import Fetcher, get_playwright_bypass_csp, manage_user_agent
+from changedetectionio.proxy_url import proxy_credentials
 from changedetectionio.content_fetchers.exceptions import PageUnloadable, Non200ErrorCodeReceived, EmptyReply, BrowserFetchTimedOut, \
     BrowserConnectError
 
@@ -68,7 +69,7 @@ async def capture_full_page(page, screenshot_format='JPEG', watch_uuid=None, loc
         lock_start = time.time()
         lock_elements_js_path = os.path.join(os.path.dirname(__file__), 'res', 'lock-elements-sizing.js')
         file_read_start = time.time()
-        with open(lock_elements_js_path, 'r') as f:
+        with open(lock_elements_js_path, 'r', encoding='utf-8') as f:
             lock_elements_js = f.read()
         file_read_time = time.time() - file_read_start
 
@@ -123,7 +124,7 @@ async def capture_full_page(page, screenshot_format='JPEG', watch_uuid=None, loc
     # Unlock element dimensions if they were locked
     if elements_locked:
         unlock_elements_js_path = os.path.join(os.path.dirname(__file__), 'res', 'unlock-elements-sizing.js')
-        with open(unlock_elements_js_path, 'r') as f:
+        with open(unlock_elements_js_path, 'r', encoding='utf-8') as f:
             unlock_elements_js = f.read()
         await page.evaluate(unlock_elements_js)
         logger.debug(f"{watch_info}Element dimensions unlocked after screenshot capture")
@@ -224,7 +225,8 @@ class fetcher(Fetcher):
             # Playwright needs separate username and password values
             parsed = urlparse(proxy_override)
             if parsed:
-                self.proxy = {'username': parsed.username, 'password': parsed.password}
+                username, password = proxy_credentials(proxy_override)
+                self.proxy = {'username': username, 'password': password}
                 # Add the proxy server chrome start option, the username and password never gets added here
                 # (It always goes in via await self.page.authenticate(self.proxy))
 
@@ -526,6 +528,9 @@ class fetcher(Fetcher):
 
         async def _handle_document_response(event):
             try:
+                # Request-stage pauses only exist when proxy auth is on (see the Fetch.enable below), nothing to inspect
+                if 'responseStatusCode' not in event and 'responseErrorReason' not in event:
+                    return
                 if event.get('frameId') != self.page.mainFrame._id:
                     return
                 # Any new main-frame document replaces whatever was captured before
@@ -549,8 +554,21 @@ class fetcher(Fetcher):
         def _on_request_paused(event):
             asyncio.ensure_future(_handle_document_response(event))
 
+        # Fetch.enable REPLACES any earlier Fetch.enable, including the one page.authenticate() did for
+        # proxy credentials ({'handleAuthRequests': True, 'patterns': [{'urlPattern': '*'}]}), without
+        # handleAuthRequests Chrome never asks for the credentials and the proxy answers 407.
+        proxy_auth = bool(self.proxy and self.proxy.get('username'))
+        fetch_patterns = [{'resourceType': 'Document', 'requestStage': 'Response'}]
+        if proxy_auth:
+            # Every request (not just documents) must be matched for Chrome to emit Fetch.authRequired for it
+            fetch_patterns.append({'urlPattern': '*', 'requestStage': 'Request'})
+            # pyppeteer's NetworkManager still answers Fetch.authRequired with the credentials, but stop it from
+            # blindly continuing every paused request, it would continue our paused PDF responses before we copy
+            # the body out. _handle_document_response continues everything itself.
+            self.page._frameManager.networkManager._protocolRequestInterceptionEnabled = False
+
         self.page._client.on('Fetch.requestPaused', _on_request_paused)
-        await self.page._client.send('Fetch.enable', {'patterns': [{'resourceType': 'Document', 'requestStage': 'Response'}]})
+        await self.page._client.send('Fetch.enable', {'handleAuthRequests': proxy_auth, 'patterns': fetch_patterns})
 
         # pyppeteer's navigation watcher is bound to the loaderId of the navigation it started. If
         # the page replaces that document (redirect/interstitial) the 'load' it waits for never
@@ -633,9 +651,13 @@ class fetcher(Fetcher):
             self.page.remove_listener('response', _keep_navigation_response)
             self.page._client.remove_listener('Fetch.requestPaused', _on_request_paused)
             try:
-                await self.page._client.send('Fetch.disable')
+                if proxy_auth:
+                    # Hand Fetch back to pyppeteer as page.authenticate() left it, so later requests still get the credentials
+                    await self.page.authenticate(self.proxy)
+                else:
+                    await self.page._client.send('Fetch.disable')
             except Exception as e:
-                logger.debug(f"Fetch.disable failed, page is most likely already gone: {e}")
+                logger.debug(f"Resetting Fetch failed, page is most likely already gone: {e}")
 
         self.headers = response.headers
 
