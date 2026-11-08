@@ -550,6 +550,12 @@ msgid "MCP server switched off."
 msgstr "Servidor MCP desactivado."
 
 #: changedetectionio/blueprint/settings/llm/__init__.py
+msgid "The public MCP address changed: assistants connected with sign-in (OAuth) need to connect again."
+msgstr ""
+"La dirección pública de MCP ha cambiado: los asistentes conectados con inicio de sesión (OAuth) deben conectarse de "
+"nuevo."
+
+#: changedetectionio/blueprint/settings/llm/__init__.py
 msgid ""
 "api_key is required when api_base differs from the saved configuration. Refusing to send the stored API key to a "
 "different endpoint."
@@ -1150,6 +1156,10 @@ msgstr "Conectar: %(method)s"
 msgid "Token"
 msgstr "Token"
 
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html changedetectionio/templates/menu.html
+msgid "Settings"
+msgstr "Ajustes"
+
 #: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
 msgid ""
 "MCP (Model Context Protocol) is an open standard that lets AI assistants such as Claude, ChatGPT, Cursor and VS Code "
@@ -1436,6 +1446,71 @@ msgstr "¿Revocar este inicio de sesión?"
 #: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
 msgid "The assistant is disconnected at once, it can sign in again."
 msgstr "El asistente se desconecta de inmediato, puede volver a iniciar sesión."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"The address assistants reach this instance on, for example when it is served through another domain or proxy. Sign-in"
+" (OAuth) hands this address out, so it must be the one assistants connect to. Leave it empty to use the address of "
+"each request, shown in grey."
+msgstr ""
+"La dirección en la que los asistentes encuentran esta instancia, por ejemplo cuando se sirve a través de otro dominio"
+" o proxy. El inicio de sesión (OAuth) comunica esta dirección, así que debe ser a la que se conectan los asistentes. "
+"Déjala vacía para usar la dirección de cada petición, mostrada en gris."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"The MCP server is then at this address followed by /mcp/v1. Changing it signs out assistants connected with sign-in "
+"(OAuth), they need to connect again. Access tokens keep working."
+msgstr ""
+"El servidor MCP estará en esta dirección seguida de /mcp/v1. Cambiarla cierra la sesión de los asistentes conectados "
+"con inicio de sesión (OAuth), tendrán que conectarse de nuevo. Los tokens de acceso siguen funcionando."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Access without sign-in"
+msgstr "Acceso sin iniciar sesión"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"Anyone with the MCP address can then list your monitors and read their changes, snapshots and screenshots, without a "
+"token or password, for example for a public demo. Notifications, system info and any change still need sign-in or an "
+"access token."
+msgstr ""
+"Cualquiera con la dirección MCP podrá listar tus monitores y leer sus cambios, instantáneas y capturas de pantalla, "
+"sin token ni contraseña, por ejemplo para una demo pública. Las notificaciones, la información del sistema y "
+"cualquier cambio siguen necesitando inicio de sesión o un token de acceso."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+#, python-format
+msgid "Without sign-in, each address can make %(count)s tool calls a minute."
+msgstr "Sin iniciar sesión, cada dirección puede hacer %(count)s llamadas a herramientas por minuto."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"What every assistant is told when it connects: what this server is for and how to use its tools. Leave it empty to "
+"use the built-in note, shown in grey."
+msgstr ""
+"Lo que se le dice a cada asistente al conectarse: para qué sirve este servidor y cómo usar sus herramientas. Déjelo "
+"vacío para usar la nota integrada, mostrada en gris."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Replace what is in the MCP Note with the built-in note?"
+msgstr "¿Reemplazar el contenido de la nota MCP por la nota integrada?"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Replace existing MCP Note"
+msgstr "Reemplazar la nota MCP existente"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"Copies the built-in note into the box, so you can change it. For example, on a demo, say how to sign up or where to "
+"download it."
+msgstr ""
+"Copia la nota integrada en el cuadro para que pueda modificarla. Por ejemplo, en una demo, indique cómo registrarse o"
+" dónde descargarlo."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Read-only tokens, and tokens limited to some groups, are always told that after this note."
+msgstr "A los tokens de solo lectura y a los limitados a algunos grupos siempre se les indica después de esta nota."
 
 #: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
 msgid "Edit access token"
@@ -4351,8 +4426,24 @@ msgid "Changes since you last viewed the watch"
 msgstr ""
 
 #: changedetectionio/forms.py
+msgid "Use a full http:// or https:// address, without ?query or #fragment."
+msgstr "Usa una dirección completa http:// o https://, sin ?consulta ni #fragmento."
+
+#: changedetectionio/forms.py
 msgid "Switch on the MCP and OAuth endpoints"
 msgstr "Activar los endpoints de MCP y OAuth"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html changedetectionio/forms.py
+msgid "MCP Note"
+msgstr "Nota MCP"
+
+#: changedetectionio/forms.py
+msgid "Allow read-only access without sign-in"
+msgstr "Permitir acceso de solo lectura sin iniciar sesión"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html changedetectionio/forms.py
+msgid "Public MCP address"
+msgstr "Dirección pública de MCP"
 
 #: changedetectionio/forms.py
 msgid "e.g. Claude Code, laptop"
@@ -4364,6 +4455,7 @@ msgid "Monitors"
 msgstr "Monitores"
 
 #: changedetectionio/blueprint/mcp/oauth/templates/mcp-oauth-consent.html
+#: changedetectionio/blueprint/settings/llm/__init__.py
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 #: changedetectionio/templates/_mcp-permissions-grid.html
@@ -4371,6 +4463,7 @@ msgid "Write"
 msgstr "Escritura"
 
 #: changedetectionio/blueprint/mcp/oauth/templates/mcp-oauth-consent.html
+#: changedetectionio/blueprint/settings/llm/__init__.py
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 #: changedetectionio/templates/_mcp-permissions-grid.html
@@ -4378,6 +4471,7 @@ msgid "None"
 msgstr "Ninguno"
 
 #: changedetectionio/blueprint/mcp/oauth/templates/mcp-oauth-consent.html
+#: changedetectionio/blueprint/settings/llm/__init__.py
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 #: changedetectionio/templates/_mcp-permissions-grid.html
@@ -4388,6 +4482,10 @@ msgstr "Lectura"
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 msgid "Groups (tags)"
 msgstr "Grupos (etiquetas)"
+
+#: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
+msgid "Browser steps & JavaScript"
+msgstr "Pasos del navegador y JavaScript"
 
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
@@ -5409,6 +5507,12 @@ msgid "Read: list them (secrets hidden) and look up services. Write: add, remove
 msgstr "Lectura: listarlas (secretos ocultos) y consultar servicios. Escritura: añadir, quitar y silenciar."
 
 #: changedetectionio/templates/_mcp-permissions-grid.html
+msgid "Browser steps and JavaScript run in the browser that fetches pages. Write: set them on monitors."
+msgstr ""
+"Los pasos del navegador y JavaScript se ejecutan en el navegador que obtiene las páginas. Escritura: configurarlos en"
+" los monitores."
+
+#: changedetectionio/templates/_mcp-permissions-grid.html
 msgid "Health, the check queue and what is being checked right now."
 msgstr "Estado, la cola de comprobaciones y qué se está comprobando ahora."
 
@@ -5915,10 +6019,6 @@ msgstr "Alertas activadas"
 #: changedetectionio/templates/menu.html
 msgid "Log out"
 msgstr "Cerrar sesión"
-
-#: changedetectionio/templates/menu.html
-msgid "Settings"
-msgstr "Ajustes"
 
 #: changedetectionio/templates/menu.html
 msgid "EDIT"

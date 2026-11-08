@@ -51,14 +51,14 @@ def test_discovery(client, live_server, measure_memory_usage, datastore_path):
     # at the host root and never reaches the instance, and this is where clients look next
     assert client.get('/.well-known/openid-configuration').json == meta
 
-    # Behind a proxy, the Base URL setting is the address clients see
-    settings['base_url'] = 'https://cd.example.com/instance/'
+    # Behind a proxy, the Public MCP address setting is the address clients see
+    settings['mcp_base_url'] = 'https://cd.example.com/instance/'
     try:
         meta = client.get('/.well-known/oauth-authorization-server').json
         assert meta['issuer'] == 'https://cd.example.com/instance'
         assert 'https://cd.example.com/instance/.well-known/oauth-protected-resource/mcp/v1' in _ping(client).headers['WWW-Authenticate']
     finally:
-        settings['base_url'] = ''
+        settings['mcp_base_url'] = ''
 
 
 def test_only_offered_with_mcp_on_and_a_password(client, live_server, measure_memory_usage, datastore_path):
@@ -153,11 +153,11 @@ def logged_in(client):
     from changedetectionio.blueprint.mcp import oauth
     settings = client.application.config['DATASTORE'].data['settings']['application']
     oauth._register_log.clear()
-    settings['base_url'] = BASE
+    settings['mcp_base_url'] = BASE
     client.application.config['LOGIN_DISABLED'] = True
     yield
     client.application.config['LOGIN_DISABLED'] = False
-    settings['base_url'] = ''
+    settings['mcp_base_url'] = ''
     settings.pop('mcp_oauth', None)
 
 
@@ -257,11 +257,11 @@ def test_sign_in_refused(client, live_server, measure_memory_usage, datastore_pa
 
     # https only: plain http (other than localhost) is refused, with what to do about it
     settings = client.application.config['DATASTORE'].data['settings']['application']
-    settings['base_url'] = 'http://cd.example.com'
+    settings['mcp_base_url'] = 'http://cd.example.com'
     res = client.get(_authorize_url(client_id, challenge, 'http://cd.example.com/mcp/v1'))
     assert res.status_code == 400 and 'Sign-in needs https' in res.get_data(as_text=True)
     assert client.post('/oauth/token', data={'grant_type': 'refresh_token'}).status_code == 400
-    settings['base_url'] = BASE
+    settings['mcp_base_url'] = BASE
 
     # Behind the login: logged out, the consent screen sends you to /login first
     client.application.config['LOGIN_DISABLED'] = False
@@ -310,6 +310,52 @@ def test_cimd_client(client, live_server, measure_memory_usage, datastore_path, 
     # A document that names another client_id than its own URL is refused
     res = client.get(_authorize_url('https://evil.example.com/client.json', challenge, mcp_url, redirect_uri=redirect))
     assert res.status_code == 400 and "name its own URL as client_id" in res.get_data(as_text=True)
+
+
+def test_cimd_client_on_this_computer_any_port(client, live_server, measure_memory_usage, datastore_path, logged_in, monkeypatch):
+    # Claude Code's metadata lists loopback redirect URIs without a port, and signs in on whatever port it got
+    from changedetectionio.blueprint.mcp.oauth import cimd
+    client_id = 'https://claude.ai/oauth/claude-code-client-metadata'
+    documents = {client_id: {'client_id': client_id, 'client_name': 'Claude Code',
+                             'redirect_uris': ['http://localhost/callback', 'http://127.0.0.1/callback']}}
+    monkeypatch.setattr(cimd, '_fetch_document', lambda url: json.dumps(documents[url]).encode())
+    cimd._cache.clear()
+    verifier, challenge = _pkce()
+
+    redirect = 'http://localhost:53228/callback'
+    url = _authorize_url(client_id, challenge, MCP_URL, redirect_uri=redirect)
+    assert client.get(url).status_code == 200
+    answer = _approve(client, url)
+    res = client.post('/oauth/token', data={'grant_type': 'authorization_code', 'code': answer['code'][0],
+                                            'redirect_uri': redirect, 'client_id': client_id, 'code_verifier': verifier})
+    assert res.status_code == 200 and _tools(client, res.json['access_token'])[0] == 200
+
+    # Only the port is free: another path, host or scheme is still refused
+    for other in ('http://localhost:53228/other', 'http://127.0.0.1.example.com:53228/callback',
+                  'https://localhost:53228/callback', 'http://example.com:53228/callback'):
+        res = client.get(_authorize_url(client_id, challenge, MCP_URL, redirect_uri=other))
+        assert res.status_code == 400 and "be used" in res.get_data(as_text=True), other
+
+
+def test_redirect_uri_matches():
+    from changedetectionio.blueprint.mcp.oauth.server import redirect_uri_matches
+    # Exact, and loopback http on any port (RFC 8252 7.3)
+    for registered, given in (('https://claude.ai/api/mcp/auth_callback', 'https://claude.ai/api/mcp/auth_callback'),
+                              ('http://localhost/callback', 'http://localhost:53228/callback'),
+                              ('http://127.0.0.1/callback', 'http://127.0.0.1:1/callback'),
+                              ('http://127.0.0.1:33418/callback', 'http://127.0.0.1:40000/callback'),
+                              ('http://[::1]/callback', 'http://[::1]:8080/callback')):
+        assert redirect_uri_matches(registered, given), (registered, given)
+    # Not loopback, or anything but the port differs
+    for registered, given in (('https://claude.ai/api/mcp/auth_callback', 'https://claude.ai:8443/api/mcp/auth_callback'),
+                              ('http://localhost/callback', 'http://localhost:53228/callback/'),
+                              ('http://localhost/callback', 'http://localhost:53228/callback?x=1'),
+                              ('http://localhost/callback', 'http://localhost:53228/callback#x'),
+                              ('http://localhost/callback', 'http://127.0.0.1:53228/callback'),
+                              ('http://localhost/callback', 'http://user@localhost:53228/callback'),
+                              ('http://localhost/callback', 'http://localhost:99999/callback'),
+                              ('http://localhost/callback', 'https://localhost:53228/callback')):
+        assert not redirect_uri_matches(registered, given), (registered, given)
 
 
 def test_cimd_url_and_address_rules():

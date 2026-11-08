@@ -549,6 +549,10 @@ msgid "MCP server switched off."
 msgstr "Server MCP dinonaktifkan."
 
 #: changedetectionio/blueprint/settings/llm/__init__.py
+msgid "The public MCP address changed: assistants connected with sign-in (OAuth) need to connect again."
+msgstr "Alamat MCP publik berubah: asisten yang terhubung lewat masuk (OAuth) perlu terhubung lagi."
+
+#: changedetectionio/blueprint/settings/llm/__init__.py
 msgid ""
 "api_key is required when api_base differs from the saved configuration. Refusing to send the stored API key to a "
 "different endpoint."
@@ -1191,6 +1195,10 @@ msgstr "Hubungkan: %(method)s"
 msgid "Token"
 msgstr "Token"
 
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html changedetectionio/templates/menu.html
+msgid "Settings"
+msgstr "Pengaturan"
+
 #: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
 msgid ""
 "MCP (Model Context Protocol) is an open standard that lets AI assistants such as Claude, ChatGPT, Cursor and VS Code "
@@ -1473,6 +1481,71 @@ msgstr "Cabut proses masuk ini?"
 #: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
 msgid "The assistant is disconnected at once, it can sign in again."
 msgstr "Asisten langsung terputus, ia bisa masuk lagi."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"The address assistants reach this instance on, for example when it is served through another domain or proxy. Sign-in"
+" (OAuth) hands this address out, so it must be the one assistants connect to. Leave it empty to use the address of "
+"each request, shown in grey."
+msgstr ""
+"Alamat yang dipakai asisten untuk menjangkau instance ini, misalnya saat disajikan lewat domain atau proxy lain. "
+"Masuk (OAuth) memberikan alamat ini, jadi harus alamat yang dipakai asisten untuk terhubung. Kosongkan untuk memakai "
+"alamat setiap permintaan, ditampilkan abu-abu."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"The MCP server is then at this address followed by /mcp/v1. Changing it signs out assistants connected with sign-in "
+"(OAuth), they need to connect again. Access tokens keep working."
+msgstr ""
+"Server MCP kemudian berada di alamat ini diikuti /mcp/v1. Mengubahnya mengeluarkan asisten yang terhubung lewat masuk"
+" (OAuth), mereka perlu terhubung lagi. Token akses tetap berfungsi."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Access without sign-in"
+msgstr "Akses tanpa masuk"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"Anyone with the MCP address can then list your monitors and read their changes, snapshots and screenshots, without a "
+"token or password, for example for a public demo. Notifications, system info and any change still need sign-in or an "
+"access token."
+msgstr ""
+"Siapa pun yang punya alamat MCP dapat melihat daftar monitor Anda dan membaca perubahan, snapshot, dan tangkapan "
+"layarnya tanpa token atau kata sandi, misalnya untuk demo publik. Notifikasi, info sistem, dan perubahan apa pun "
+"tetap perlu masuk atau token akses."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+#, python-format
+msgid "Without sign-in, each address can make %(count)s tool calls a minute."
+msgstr "Tanpa masuk, setiap alamat dapat melakukan %(count)s panggilan alat per menit."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"What every assistant is told when it connects: what this server is for and how to use its tools. Leave it empty to "
+"use the built-in note, shown in grey."
+msgstr ""
+"Yang disampaikan ke setiap asisten saat terhubung: untuk apa server ini dan cara memakai alat-alatnya. Biarkan kosong"
+" untuk memakai catatan bawaan, ditampilkan abu-abu."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Replace what is in the MCP Note with the built-in note?"
+msgstr "Ganti isi Catatan MCP dengan catatan bawaan?"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Replace existing MCP Note"
+msgstr "Ganti Catatan MCP yang ada"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid ""
+"Copies the built-in note into the box, so you can change it. For example, on a demo, say how to sign up or where to "
+"download it."
+msgstr ""
+"Menyalin catatan bawaan ke kotak agar bisa Anda ubah. Misalnya, pada demo, jelaskan cara mendaftar atau tempat "
+"mengunduhnya."
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
+msgid "Read-only tokens, and tokens limited to some groups, are always told that after this note."
+msgstr "Token hanya-baca dan token yang dibatasi ke beberapa grup selalu diberi tahu hal itu setelah catatan ini."
 
 #: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html
 msgid "Edit access token"
@@ -4375,8 +4448,24 @@ msgid "Changes since you last viewed the watch"
 msgstr "Perubahan sejak terakhir Anda melihat monitor"
 
 #: changedetectionio/forms.py
+msgid "Use a full http:// or https:// address, without ?query or #fragment."
+msgstr "Gunakan alamat http:// atau https:// lengkap, tanpa ?query atau #fragment."
+
+#: changedetectionio/forms.py
 msgid "Switch on the MCP and OAuth endpoints"
 msgstr "Aktifkan endpoint MCP dan OAuth"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html changedetectionio/forms.py
+msgid "MCP Note"
+msgstr "Catatan MCP"
+
+#: changedetectionio/forms.py
+msgid "Allow read-only access without sign-in"
+msgstr "Izinkan akses baca-saja tanpa masuk"
+
+#: changedetectionio/blueprint/settings/llm/templates/llm-settings_mcp.html changedetectionio/forms.py
+msgid "Public MCP address"
+msgstr "Alamat MCP publik"
 
 #: changedetectionio/forms.py
 msgid "e.g. Claude Code, laptop"
@@ -4388,6 +4477,7 @@ msgid "Monitors"
 msgstr "Monitor"
 
 #: changedetectionio/blueprint/mcp/oauth/templates/mcp-oauth-consent.html
+#: changedetectionio/blueprint/settings/llm/__init__.py
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 #: changedetectionio/templates/_mcp-permissions-grid.html
@@ -4395,6 +4485,7 @@ msgid "Write"
 msgstr "Tulis"
 
 #: changedetectionio/blueprint/mcp/oauth/templates/mcp-oauth-consent.html
+#: changedetectionio/blueprint/settings/llm/__init__.py
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 #: changedetectionio/templates/_mcp-permissions-grid.html
@@ -4402,6 +4493,7 @@ msgid "None"
 msgstr "Tidak ada"
 
 #: changedetectionio/blueprint/mcp/oauth/templates/mcp-oauth-consent.html
+#: changedetectionio/blueprint/settings/llm/__init__.py
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 #: changedetectionio/templates/_mcp-permissions-grid.html
@@ -4412,6 +4504,10 @@ msgstr "Baca"
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
 msgid "Groups (tags)"
 msgstr "Grup (tag)"
+
+#: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
+msgid "Browser steps & JavaScript"
+msgstr "Langkah browser & JavaScript"
 
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-oauth-grants.html
 #: changedetectionio/blueprint/settings/llm/templates/_mcp-tokens.html changedetectionio/forms.py
@@ -5435,6 +5531,10 @@ msgid "Read: list them (secrets hidden) and look up services. Write: add, remove
 msgstr "Baca: daftarnya (rahasia disembunyikan) dan cari layanan. Tulis: tambah, hapus, dan bisukan."
 
 #: changedetectionio/templates/_mcp-permissions-grid.html
+msgid "Browser steps and JavaScript run in the browser that fetches pages. Write: set them on monitors."
+msgstr "Langkah browser dan JavaScript berjalan di browser yang mengambil halaman. Tulis: atur pada monitor."
+
+#: changedetectionio/templates/_mcp-permissions-grid.html
 msgid "Health, the check queue and what is being checked right now."
 msgstr "Kesehatan, antrean pemeriksaan, dan apa yang sedang diperiksa sekarang."
 
@@ -5967,10 +6067,6 @@ msgstr "Peringatan aktif"
 #: changedetectionio/templates/menu.html
 msgid "Log out"
 msgstr "Keluar"
-
-#: changedetectionio/templates/menu.html
-msgid "Settings"
-msgstr "Pengaturan"
 
 #: changedetectionio/templates/menu.html
 msgid "EDIT"

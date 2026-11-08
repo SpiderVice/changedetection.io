@@ -35,6 +35,7 @@
       {'id': 'tokens', 'label': _('Access tokens'), 'icon': 'key'},
       {'id': 'connect', 'label': _('Connect: %(method)s', method=_('Token')), 'icon': 'link'},
       {'id': 'oauth', 'label': _('Connect: %(method)s', method='OAuth'), 'icon': 'log-in'},
+      {'id': 'settings', 'label': _('Settings'), 'icon': 'sliders'},
   ]) %}
 
   {# ── Overview ──────────────────────────────────────────────────────────── #}
@@ -232,6 +233,37 @@
        data-error="{{ _('Something went wrong, please try again.') }}">
     {% include '_mcp-oauth-grants.html' %}
   </div>
+  {% endcall %}
+
+  {# ── Settings (the MCP Note, more to come) ─────────────────────────────── #}
+  {% call stab_pane('settings') %}
+  <p class="stab-section-title">{{ _('Public MCP address') }}</p>
+  <p class="mcp-hint">{{ _('The address assistants reach this instance on, for example when it is served through another domain or proxy. Sign-in (OAuth) hands this address out, so it must be the one assistants connect to. Leave it empty to use the address of each request, shown in grey.') }}</p>
+  <div class="pure-control-group">
+    {{ form.public_url(class='pure-input-1', placeholder=mcp_request_address, maxlength=500) }}
+    {% if form.public_url.errors %}<ul class="errors">{% for error in form.public_url.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  <p class="mcp-hint">{{ _('The MCP server is then at this address followed by /mcp/v1. Changing it signs out assistants connected with sign-in (OAuth), they need to connect again. Access tokens keep working.') }}</p>
+
+  <p class="stab-section-title">{{ _('Access without sign-in') }}</p>
+  <div class="pure-control-group">
+    <label class="pure-checkbox">{{ form.anonymous_read() }} {{ form.anonymous_read.label.text }}</label>
+  </div>
+  <p class="mcp-hint">{{ _('Anyone with the MCP address can then list your monitors and read their changes, snapshots and screenshots, without a token or password, for example for a public demo. Notifications, system info and any change still need sign-in or an access token.') }}</p>
+  {% if mcp_anonymous_calls_per_minute > 0 %}
+  <p class="mcp-hint">{{ _('Without sign-in, each address can make %(count)s tool calls a minute.', count=mcp_anonymous_calls_per_minute) }}</p>
+  {% endif %}
+
+  <p class="stab-section-title">{{ _('MCP Note') }}</p>
+  <p class="mcp-hint">{{ _('What every assistant is told when it connects: what this server is for and how to use its tools. Leave it empty to use the built-in note, shown in grey.') }}</p>
+  <div class="pure-control-group">
+    {{ form.note(class='pure-input-1 mcp-note', rows=12, placeholder=mcp_builtin_note, maxlength=4000) }}
+    {% if form.note.errors %}<ul class="errors">{% for error in form.note.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  <button type="button" class="cdio-btn button-small" data-mcp-note-copy="{{ form.note.id }}"
+          data-confirm="{{ _('Replace what is in the MCP Note with the built-in note?') }}">{{ _('Replace existing MCP Note') }}</button>
+  <p class="mcp-hint">{{ _('Copies the built-in note into the box, so you can change it. For example, on a demo, say how to sign up or where to download it.') }}</p>
+  <p class="mcp-hint">{{ _('Read-only tokens, and tokens limited to some groups, are always told that after this note.') }}</p>
   {% endcall %}
 
   {% endcall %}
