@@ -26,7 +26,7 @@
                         {{ render_field(form.requests.form.time_between_check, class="time-check-widget") }}
 
                         {# TRANSLATORS: FIXME: fragment msgids (#4074) #}
-                        <span class="pure-form-message-inline">{{ _('Default recheck time for all watches, current system minimum is') }} <i>{{min_system_recheck_seconds}}</i> {{ _('seconds') }} (<a href="https://github.com/dgtlmoon/changedetection.io/wiki/Misc-system-settings#enviroment-variables">{{ _('more info') }}</a>).</span>
+                        <span class="pure-form-message-inline">{{ _('Default recheck time for all watches, current system minimum is') }} <i>{{min_system_recheck_seconds}}</i> {{ ngettext('second', 'seconds', min_system_recheck_seconds) }} (<a href="https://github.com/dgtlmoon/changedetection.io/wiki/Misc-system-settings#enviroment-variables">{{ _('more info') }}</a>).</span>
                             <div id="time-between-check-schedule">
                                 <!-- Start Time and End Time {{ timezone_default_config }} -->
                                 <div id="limit-between-time">
@@ -52,7 +52,17 @@
                     <div class="pure-control-group">
                         {% if not hide_remove_pass %}
                             {% if current_user.is_authenticated %}
-                                {{ render_button(form.application.form.removepassword_button) }}
+                                {#- Sent by its own form (below): as the first submit button of this form it
+                                    was what Enter in any field pressed, removing the password instead of saving #}
+                                {#- A <button>, so it can hold an icon: an open padlock, for the one button here that
+                                    takes protection away. Always there, whatever a skin's `button_icons` says -#}
+                                {%- set remove_button = form.application.form.removepassword_button %}
+                                <button type="submit" id="{{ remove_button.id }}" name="{{ remove_button.name }}" value="{{ remove_button.label.text }}"
+                                        form="remove-password-form" class="{{ (remove_button.render_kw or {}).get('class', '') }} has-btn-icon"
+                                        data-requires-confirm data-confirm-type="danger"
+                                        data-confirm-title="{{ _('Remove password?') }}"
+                                        data-confirm-message="{{ '<p>' ~ _('Anyone who can reach this page will be able to see and change everything, without signing in.') ~ '</p>' }}"
+                                        data-confirm-button="{{ _('Remove password') }}"><i data-feather="unlock"></i>{{ remove_button.label.text }}</button>
                             {% else %}
                             {{ render_field(form.application.form.password) }}
                             <span class="pure-form-message-inline">{{ _('Password protection for your changedetection.io application.') }}</span>
@@ -171,7 +181,7 @@
                     </fieldset>
                 <fieldset class="pure-group">
                     {{ render_checkbox_field(form.application.form.render_anchor_tag_content) }}
-                    <span class="pure-form-message-inline">{{ _('Render anchor tag content, default disabled, when enabled renders links as') }} <code>(link text)[https://somesite.com]</code>
+                    <span class="pure-form-message-inline">{{ _('Render anchor tag content, default disabled, when enabled renders links as') }} <code>[link text](https://somesite.com)</code>
                         <br>
                     <i>{{ _('Note:') }}</i> {{ _('Changing this could affect the content of your existing watches, possibly trigger alerts etc.') }}
                     </span>
@@ -236,7 +246,7 @@ nav
                     <strong>{{ _('Step 1') }}</strong> {{ _('Install the extension,') }} <strong>{{ _('Step 2') }}</strong> {{ _('Navigate to this page,') }}
                     <strong>{{ _('Step 3') }}</strong> {{ _('Open the extension from the toolbar and click') }} "<i>{{ _('Sync API Access') }}</i>"
                     <p>
-                        <a id="chrome-extension-link"
+                        <a class="chrome-extension-link"
                            title="{{ _('Try our new Chrome Extension!') }}"
                            href="https://chromewebstore.google.com/detail/changedetectionio-website/kefcfmgmlhmankjmnbijimhofdjekbop">
                             <img alt="{{ _('Chrome store icon') }}" src="{{ url_for('static_content', group='images', filename='google-chrome-icon.png') }}" >
@@ -308,10 +318,9 @@ nav
                     <p><strong>{{ _('UTC Time & Date from Server:') }}</strong> <span id="utc-time" >{{ utc_time }}</span></p>
                     <p><strong>{{ _('Local Time & Date in Browser:') }}</strong> <span class="local-time" data-utc="{{ utc_time }}"></span></p>
                     <div>
+                       {#- Its list of timezones (the field's `list="timezones"`) is the one the schedule form on the first tab
+                           brings (render_time_schedule_form): one list for both fields, an id is for one element -#}
                        {{ render_field(form.application.form.scheduler_timezone_default) }}
-                        <datalist id="timezones" style="display: none;">
-                            {%- for timezone in available_timezones -%}<option value="{{ timezone }}">{{ timezone }}</option>{%- endfor -%}
-                        </datalist>
                     </div>
                 </div>
             </div>
@@ -330,6 +339,10 @@ nav
                     <span class="pure-form-message-inline">{{ _('Disabling this can speed up your page fetches because the favicon does not need to be fetched.') }}</span>
                 </div>
                 <div class="pure-control-group">
+                    {{ render_checkbox_field(form.application.form.ui.form.pin_new_until_checked, class="") }}
+                    <span class="pure-form-message-inline">{{ _('A monitor you just added stays at the top of the list until its first check, whatever the list is sorted by.') }}</span>
+                </div>
+                <div class="pure-control-group">
                     {{ render_checkbox_field(form.application.form.ui.use_page_title_in_list) }}
                 </div>
                 <div class="pure-control-group">
@@ -345,8 +358,20 @@ nav
                     <span class="pure-form-message-inline">{{ _('How "Checked" and "Changed" times are shown in the watch overview list.') }}</span>
                 </div>
                 <div class="pure-control-group">
+                    {{ render_field(form.application.form.ui.form.watchlist_status_column) }}
+                    <span class="pure-form-message-inline">{{ _('Says in a word how each monitor in the list is doing.') }} {{ _('"Default" leaves it to the skin.') }}</span>
+                </div>
+                <div class="pure-control-group">
                     {{ render_field(form.application.form.ui.form.sidebar_mode) }}
                     <span class="pure-form-message-inline">{{ _('"Collapsed icon rail" keeps the left navigation slim and reveals labels on mouse-over; "Always expanded" keeps labels visible.') }}</span>
+                </div>
+                <div class="pure-control-group">
+                    {{ render_field(form.application.form.ui.form.text_direction) }}
+                    <span class="pure-form-message-inline">{{ _('"Auto" follows the selected language.') }} {{ _('A fixed direction is for everybody using this install.') }}</span>
+                </div>
+                <div class="pure-control-group">
+                    {{ render_field(form.application.form.ui.form.skin) }}
+                    <span class="pure-form-message-inline">{{ _('From the skins folder in your data store or from plugins.') }} {{ _('<a href="%(url)s">Find more themes</a>.', url='https://changedetection.io/themes')|safe }}</span>
                 </div>
 
             </div>
@@ -354,16 +379,13 @@ nav
                 <div id="recommended-proxy">
                     <div>
                         <img style="height: 2em;" src="{{url_for('static_content', group='images', filename='brightdata.svg')}}" alt="BrightData Proxy Provider">
-                        <p>BrightData offer world-class proxy services, "Data Center" proxies are a very affordable way to proxy your requests, whilst <strong><a href="https://brightdata.grsm.io/n0r16zf7eivq">WebUnlocker</a></strong> can help solve most CAPTCHAs.</p>
+                        <p>BrightData offer world-class proxy services, "Data Center" proxies are a very affordable way to proxy your requests, whilst <strong><a href="https://brightdata.grsm.io/n0r16zf7eivq">WebUnlocker</a></strong> can help <a href="https://brightdata.grsm.io/n0r16zf7eivq">solve most CAPTCHAs and <code>403 Access denied</code></a></p>
                         <p>
                             BrightData offer many <a href="https://brightdata.com/proxy-types" target="new">many different types of proxies</a>, it is worth reading about what is best for your use-case.
                         </p>
 
                         <p>
-                            When you have <a href="https://brightdata.grsm.io/n0r16zf7eivq">registered</a>, enabled the required services, visit the <A href="https://brightdata.com/cp/api_example?">API example page</A>, then select <strong>Python</strong>, set the country you wish to use, then copy+paste the access Proxy URL into the "Extra Proxies" boxes below.<br>
-                        </p>
-                        <p>
-                            The Proxy URL with BrightData should start with <code>http://brd-customer...</code>
+                            When you have <a href="https://brightdata.grsm.io/n0r16zf7eivq">registered</a>, visit the WebUnlocker tab in BrightData and copy+paste the access Proxy URL into the "Extra Proxies" boxes below, then you can assign a <a href="{{ url_for('tags.tags_overview_page') }}">new watch group</a> to use that proxy.<br>
                         </p>
                         <p>When you sign up using <a href="https://brightdata.grsm.io/n0r16zf7eivq">https://brightdata.grsm.io/n0r16zf7eivq</a> BrightData will match any first deposit up to $150</p>
                     </div>
@@ -460,6 +482,9 @@ nav
                     {{ render_button(form.save_button) }}
                 </div>
             </div>
+        </form>
+        <form id="remove-password-form" action="{{url_for('settings.settings_page')}}" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}" >
         </form>
     </div>
 </div>

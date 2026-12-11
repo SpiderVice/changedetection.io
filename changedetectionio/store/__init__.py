@@ -687,9 +687,15 @@ class ChangeDetectionStore(DatastoreUpdatesMixin, FileSavingDataStore):
 
     def url_exists(self, url):
 
-        # Probably their should be dict...
-        for watch in self.data['watching'].values():
-            if watch['url'].lower() == url.lower():
+        # Snapshot under the lock: a large API import adds watches from a background
+        # thread, and walking the live dict while it grows raises
+        # "dictionary changed size during iteration".
+        with self.lock:
+            watches = list(self.__data['watching'].values())
+
+        url = url.lower()
+        for watch in watches:
+            if watch['url'].lower() == url:
                 return True
 
         return False
@@ -816,10 +822,7 @@ class ChangeDetectionStore(DatastoreUpdatesMixin, FileSavingDataStore):
             # a UUID for years, and honouring that beats creating a tag *titled* with the UUID.
             existing_tag_uuids = self.__data['settings']['application'].get('tags', {})
 
-            for tag_name in tag.split(','):
-                tag_name = tag_name.strip()
-                if not tag_name:
-                    continue
+            for tag_name in self.group_names_in(tag):
 
                 if _TAG_UUID_RE.match(tag_name):
                     if tag_name in existing_tag_uuids:
@@ -891,7 +894,8 @@ class ChangeDetectionStore(DatastoreUpdatesMixin, FileSavingDataStore):
                 logger.error(f"Could not seed watch {new_uuid} from {seed_data_dir}: {e}")
 
         new_watch.ensure_data_dir_exists()
-        self.__data['watching'][new_uuid] = new_watch
+        with self.lock:
+            self.__data['watching'][new_uuid] = new_watch
 
         if save_immediately:
             # Save immediately using commit
@@ -1013,7 +1017,9 @@ class ChangeDetectionStore(DatastoreUpdatesMixin, FileSavingDataStore):
                 i += 0
                 if proxy.get('proxy_name') and proxy.get('proxy_url'):
                     k = "ui-" + str(i) + proxy.get('proxy_name')
-                    proxy_list[k] = {'label': proxy.get('proxy_name'), 'url': proxy.get('proxy_url')}
+                    # from_settings: typed in by a user of the app, unlike the operator's proxies.json above,
+                    # so the private address limit is for these (validate_url.is_settings_proxy_url_allowed())
+                    proxy_list[k] = {'label': proxy.get('proxy_name'), 'url': proxy.get('proxy_url'), 'from_settings': True}
 
         if proxy_list and strtobool(os.getenv('ENABLE_NO_PROXY_OPTION', 'True')):
             proxy_list["no-proxy"] = {'label': gettext("No proxy"), 'url': ''}
@@ -1033,11 +1039,15 @@ class ChangeDetectionStore(DatastoreUpdatesMixin, FileSavingDataStore):
         # If it's a valid one
         watch = self.data['watching'].get(uuid)
 
-        if strtobool(os.getenv('ENABLE_NO_PROXY_OPTION', 'True')) and watch.get('proxy') == "no-proxy":
+        # The watch's own, or what its groups / a plugin decide for it. Only ever a proxy that exists or "no-proxy".
+        from changedetectionio.pluggy_interface import resolve_fetch_route
+        chosen_proxy = resolve_fetch_route(watch, self)['proxy']
+
+        if chosen_proxy == "no-proxy":
             return None
 
-        if watch.get('proxy') and watch.get('proxy') in list(self.proxy_list.keys()):
-            return watch.get('proxy')
+        if chosen_proxy:
+            return chosen_proxy
 
         # not valid (including None), try the system one
         else:
@@ -1111,6 +1121,12 @@ class ChangeDetectionStore(DatastoreUpdatesMixin, FileSavingDataStore):
                     ret = [*ret, *tag[attr]]
 
         return ret
+
+    def group_names_in(self, text):
+        """The group names in a comma separated text, see model.Tag.split_group_names()"""
+        from ..model.Tag import split_group_names
+        titles = [tag.get('title', '') for tag in self.__data['settings']['application'].get('tags', {}).values()]
+        return split_group_names(text, existing_titles=titles)
 
     def tag_uuid_for_title(self, title):
         """UUID of the tag with this title (case/space insensitive), or None. Creates nothing."""
@@ -1213,6 +1229,10 @@ class ChangeDetectionStore(DatastoreUpdatesMixin, FileSavingDataStore):
         matching_uuids = []
         query = query.lower().strip()
         tag = self.tag_exists_by_name(tag_limit) if tag_limit else False
+        # A tag name that matches no tag cannot match any watch, so the filter yields no
+        # results. Without this the loop below calls .get() on None and answers with a 500.
+        if tag_limit and not tag:
+            return []
 
         for uuid, watch in self.data['watching'].items():
             # Filter by tag if requested

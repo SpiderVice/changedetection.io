@@ -6,7 +6,8 @@ active until you install it.
 To install one, run `pip install .` from its directory, in the same Python environment that runs
 changedetection.io, then restart changedetection.io. Plugins are picked up through the `changedetectionio`
 entry point in their `pyproject.toml`. They need plugin API 0.3.0 or newer
-(`changedetectionio.plugin_api.PLUGIN_API_VERSION`), the hello world example 0.5.0 or newer, the fallback fetcher 0.6.0 or newer.
+(`changedetectionio.plugin_api.PLUGIN_API_VERSION`), the hello world example 0.5.0 or newer, the fallback fetcher 0.6.0 or newer,
+the API key header 0.7.0 or newer, the skin example 0.9.0 or newer.
 
 Plugins import only from `changedetectionio.plugin_api`, everything else in the package is internal and
 may change between releases. If you need something that isn't exported there, ask for it.
@@ -122,6 +123,34 @@ on these status codes". A watch whose site answers 403 is then fetched through t
 
 ---
 
+## API key header - `request/api_key_header`
+
+An API key header for each watch, set under "Show advanced options" in the edit page's Request tab and sent
+with every check. The key is kept in the watch's data dir, not in the watch, so it isn't in the watch's JSON
+or the API, and the page never shows it again (leave the field empty to keep it). The same three hooks are
+what an OAuth 2.0 client credentials, HMAC request signing or rotating token plugin needs.
+
+**Hooks** (plugin API 0.7.0+)
+- `ui_edit_request_settings` - its WTForms form, nested into the edit form and validated with it, saved to
+  `{watch data dir}/cdio_example_api_key_header.json`. `on_save` keeps the stored key when the field is empty
+- `fetch_request_alter` - adds the header just before the fetch, unless the watch already sets it. Raising
+  here fails the check with your message, rather than sending the request without the header
+- `watch_settings_files` - "Clear history" keeps the JSON file
+
+**Also shows** reading the settings back with `load_watch_plugin_settings(watch, plugin_id)`, and a template
+under `templates/cdio_example_api_key_header/` that uses the core `_helpers.html` macros.
+
+**Install**
+```bash
+cd changedetectionio/example_plugins/request/api_key_header
+pip install .
+```
+
+**Try it:** add a watch of a page that echoes request headers (e.g. `https://httpbin.org/headers`), set a key
+under Request > "Show advanced options", and look at the next snapshot.
+
+---
+
 ## Check stats - `lifecycle/check_stats`
 
 Times every check. Shows "Last check took 1.23s" under each watch in the watch list, and a small table on
@@ -164,6 +193,66 @@ pip install .
 ```
 
 **Try it:** open `http://localhost:5000/hello-world/`.
+
+---
+
+## Skin - `ui/skin`
+
+Brings a skin, "High contrast (example)", that can then be picked in Settings > UI > Skin.
+
+A skin is a YAML file of colours and sizes: it names CSS variables of the app (see
+`static/styles/scss/parts/_variables.scss`) and gives them new values, for light mode, dark mode or
+both. It has no code and no CSS of its own, the app checks the file and writes the stylesheet itself,
+and refuses a file with anything else in it. The format is described at the top of
+`changedetectionio/skins/__init__.py`.
+
+**Hooks**
+- `register_skins` - the directory with the skin's `.yml` file (plugin API 0.9.0+)
+
+**Fonts**: a skin can pack its own `.woff2`/`.woff` files in a folder named after it, beside its file
+(`my-skin.yml` and `my-skin/reading.woff2`), list them under `fonts:` and name them in the
+`font-family-base`, `font-family-heading` and `font-family-mono` variables. Check the font's licence
+lets you redistribute it.
+
+**Branding**: the same folder takes a logo and a favicon (`.svg`, `.png`, `.webp`), declared under
+`brand:` with an optional `name` that replaces ours in the page title and the sidebar.
+
+**Layout**: `layout:` holds named switches for things the app can already show. A switch is only a
+default: what the user chose in Settings wins. One exists today:
+
+```yaml
+layout:
+  watchlist_status_column: true   # the watch list's Status column, when its setting is left at "Default"
+```
+
+A switch this version does not know is ignored (unlike an unknown variable, which refuses the skin),
+so a skin written for a later version still loads.
+
+A font with `preload: true` is fetched as the page starts loading, so the page is not drawn once in a
+fallback font and again in the skin's. Set it on the one or two fonts every page uses, not on all of them.
+
+**Stylesheet**: a skin from an installed package can also bring one stylesheet of its own, for what no
+variable reaches. It sits in the skin's folder (`my-skin/skin.css`) and is declared by name:
+
+```yaml
+stylesheet: skin.css
+```
+
+It is linked after the skin's variables. It has to be plain CSS that loads nothing: no `@import`, no
+`url()` other than a `data:` image or font, no backslash escapes. A skin copied into the data directory
+cannot bring one. The variables are what a skin can rely on between versions, the selectors a stylesheet
+uses are the app's markup and can change.
+
+**Also shows** that a package is only one way to hand a skin out: the same `example-high-contrast.yml`
+copied into the `skins` folder of your data directory works without installing anything.
+
+**Install**
+```bash
+cd changedetectionio/example_plugins/ui/skin
+pip install .
+```
+
+**Try it:** Settings > UI > Skin, pick "High contrast (example)" and save.
 
 ---
 

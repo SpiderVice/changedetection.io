@@ -146,7 +146,81 @@ class StringTagUUID(StringField):
         if not self.data:
             return ''
 
-        return 'error'
+        # The names as they were sent, when the form is shown again because another field has an error.
+        # (This said 'error' here: the field came back holding that word in place of the groups, and saving the
+        # corrected form then put the watch in one group called "error".)
+        if isinstance(self.data, str):
+            return ', '.join(name.strip() for name in self.data.split(',') if name.strip())
+
+        return ''
+
+class TagChipsWidget(widgets.TextInput):
+    """The text input of comma separated group names, followed by a <datalist> of every group there is
+    (templates/_tag_chips_field.html). static/js/tag-chips.js, which the template brings along, makes one "chip"
+    per group of it and offers the groups of the datalist while typing. Without the script it is the text input,
+    with the browser's own suggestions from the datalist."""
+
+    def __call__(self, field, **kwargs):
+        from flask import render_template
+        from flask_babel import gettext
+        from markupsafe import Markup
+
+        list_id = f"{field.id}-groups"
+        css_class = kwargs.pop('class_', None) or kwargs.pop('class', None) or ''
+        kwargs['class'] = f"{css_class} tag-chips".strip()
+        kwargs['list'] = list_id
+        # The browser must not put back what was in the box before (the Back button, a reload): the names are in
+        # the value this is rendered with
+        kwargs.setdefault('autocomplete', 'off')
+        kwargs.setdefault('data-remove-label', gettext('Remove'))
+        return Markup(render_template('_tag_chips_field.html',
+                                      text_input=super().__call__(field, **kwargs),
+                                      list_id=list_id,
+                                      groups=field.all_groups()))
+
+
+class StringTagUUIDAutocompleteChip(StringTagUUID):
+    """The groups of a watch as chips, with the existing groups to pick from, see TagChipsWidget"""
+    widget = TagChipsWidget()
+
+    def all_groups(self):
+        """Every group by name, with the colours of its label in the watch list"""
+        from flask import current_app
+        from changedetectionio.blueprint.tags.colour import tag_display_colours
+
+        tags = current_app.config['DATASTORE'].data['settings']['application']['tags']
+        groups = [{'title': (tag.get('title') or '').strip(), 'colours': tag_display_colours(tag)} for tag in tags.values()]
+        return sorted((group for group in groups if group['title']), key=lambda group: group['title'].lower())
+
+
+class WatchListGroupForm(Form):
+    """The "Group" action of the watch list: the groups (as chips) to add the selected watches to"""
+    bulk_groups = StringTagUUIDAutocompleteChip(_l('Group tag'), [validators.Optional()], default='')
+    # Off unless ticked: the groups named are added to the ones a watch is in. Ticked, they take their place.
+    bulk_groups_replace = BooleanField(_l('Also remove any existing group assigned'), default=False)
+
+
+class FetcherRadioWidget:
+    """The 'Fetch Method' radio list (<ul><li><input> <label>) with the fetcher's status icon at the start of each
+    label, the same icon the watch list shows for it (the fetcher_option_icon macro of _helpers.html). An option
+    without one ('System settings default', 'Not set') is the text alone."""
+
+    def __call__(self, field, **kwargs):
+        from flask import get_template_attribute
+        from markupsafe import Markup, escape
+        from wtforms.widgets import html_params
+
+        icon_for = get_template_attribute('_helpers.html', 'fetcher_option_icon')
+        kwargs.setdefault("id", field.id)
+        html = [f"<ul {html_params(**kwargs)}>"]
+        for subfield in field:
+            html.append(
+                f'<li>{subfield()} <label for="{escape(subfield.id)}">'
+                f'{icon_for(subfield.data)}{escape(subfield.label.text)}</label></li>'
+            )
+        html.append("</ul>")
+        return Markup("".join(html))
+
 
 class LabelAfterInputTableWidget(widgets.TableWidget):
     """
@@ -644,9 +718,17 @@ class ValidateSinglePythonRegexString(object):
         self.message = message
 
     def __call__(self, form, field):
+        # Same engine and length limit as where it is run, see Watch.extract_regex_from_all_history()
+        import regex as regex_lib
+        from changedetectionio.model.Watch import model as watch_model
+
+        pattern = field.data or ''
+        if len(pattern) > watch_model.FIND_CHANGE_MAX_PATTERN:
+            raise ValidationError(gettext('RegEx is too long, at most %(max)s characters.', max=watch_model.FIND_CHANGE_MAX_PATTERN))
+
         try:
-            re.compile(field.data)
-        except re.error:
+            regex_lib.compile(pattern)
+        except regex_lib.error:
             message = field.gettext('RegEx \'%s\' is not a valid regular expression.')
             raise ValidationError(message % (field.data))
 
@@ -841,8 +923,9 @@ def visual_browser_choices():
 
 class quickWatchForm(Form):
     url = StringField('URL', validators=[validateURL()])
-    tags = StringTagUUID(_l('Group tag'), validators=[validators.Optional()])
-    watch_submit_button = SubmitField(_l('Watch'), render_kw={"class": "pure-button pure-button-primary"})
+    tags = StringTagUUIDAutocompleteChip(_l('Group tag'), validators=[validators.Optional()])
+    # 'button' context: the action ("watch this page"), not the noun ("a watch") that other screens translate
+    watch_submit_button = SubmitField(lazy_pgettext('button', 'Watch'), render_kw={"class": "pure-button pure-button-primary"})
     processor = RadioField(_l('Processor'), choices=lambda: processors.available_processors(), default=processors.get_default_processor)
     # Only the Add-Watch page renders this; the watch-list quick-add posts nothing, which
     # leaves the new watch on 'system' exactly as before.
@@ -892,7 +975,7 @@ class commonSettingsForm(Form):
     def __init__(self, formdata=None, obj=None, prefix="", data=None, meta=None, **kwargs):
         super().__init__(formdata, obj, prefix, data, meta, **kwargs)
 
-    fetch_backend = RadioField(_l('Fetch Method'), choices=content_fetchers.available_fetchers(), validators=[ValidateContentFetcherIsReady()])
+    fetch_backend = RadioField(_l('Fetch Method'), choices=content_fetchers.available_fetchers(), widget=FetcherRadioWidget(), validators=[ValidateContentFetcherIsReady()])
     processor = RadioField( label=_l("Processor - What do you want to achieve?"), choices=lambda: processors.available_processors(), default=processors.get_default_processor)
     scheduler_timezone_default = StringField(_l("Default timezone for watch check scheduler"), render_kw={"list": "timezones"}, validators=[validateTimeZoneName()])
     webdriver_delay = IntegerField(_l('Wait seconds before extracting text'), validators=[validators.Optional(), validators.NumberRange(min=1, message=_l("Should contain one or more seconds"))])
@@ -926,6 +1009,9 @@ class globalSettingsAppriseNotificationForm(commonNotificationSettingsForm):
     base_url = StringField(_l('Notification base URL override'),
                            validators=[validators.Optional()],
                            render_kw={"placeholder": os.getenv('BASE_URL', _l('Not set'))})
+    # Error alerts (filter not found, browser step failed), see notification_service.error_notification_senders()
+    notification_errors_urls = StringListField(_l('Notification URL List'),
+                                               validators=[validators.Optional(), ValidateAppRiseServers()])
     save_button = SubmitField(_l('Save'), render_kw={"class": "pure-button pure-button-primary"})
 
 
@@ -950,7 +1036,7 @@ class processor_text_json_diff_form(commonSettingsForm, commonNotificationSettin
 
     url = StringField(_l('Web Page URL'), validators=[validateURL()])
     link_to_open = StringField(_l('Open Link Override'), validators=[validators.Optional(), validateURL()], default='')
-    tags = StringTagUUID(_l('Group Tag'), [validators.Optional()], default='')
+    tags = StringTagUUIDAutocompleteChip(_l('Group Tag'), [validators.Optional()], default='')
 
     time_between_check = EnhancedFormField(
         TimeBetweenCheckForm,
@@ -1001,6 +1087,7 @@ class processor_text_json_diff_form(commonSettingsForm, commonNotificationSettin
     remove_duplicate_lines = BooleanField(_l('Remove duplicate lines of text'), default=False)
     sort_text_alphabetically =  BooleanField(_l('Sort text alphabetically'), default=False)
     strip_ignored_lines = TernaryNoneBooleanField(_l('Strip ignored lines'), default=None)
+    render_anchor_tag_content = TernaryNoneBooleanField(_l('Render anchor tag content'), default=None)
     trim_text_whitespace = BooleanField(_l('Trim whitespace before and after text'), default=False)
 
     filter_text_added = BooleanField(_l('Added lines'), default=True)
@@ -1140,26 +1227,62 @@ class globalSettingsRequestForm(Form):
                 if not e.get('proxy_name','').strip() or not e.get('proxy_url','').strip():
                     self.extra_proxies.errors.append(gettext('Both a name, and a Proxy URL is required.'))
                     return False
+        self._refuse_new_private_addresses('extra_proxies', 'proxy_url', 'is_settings_proxy_url_allowed')
+
+    def validate_extra_browsers(self, extra_validators=None):
+        self._refuse_new_private_addresses('extra_browsers', 'browser_connection_url', 'is_settings_browser_url_allowed')
+
+    def _refuse_new_private_addresses(self, fieldname, url_key, check_name):
+        """A proxy/browser that is added or changed may not be at a private address (unless that is allowed).
+        One that was already saved is left alone here so the rest of the settings can still be saved, it is
+        refused when a check tries to use it."""
+        from flask import current_app
+        from changedetectionio import validate_url
+
+        datastore = current_app.config.get('DATASTORE')
+        saved = datastore.data['settings']['requests'].get(fieldname) or [] if datastore else []
+        already_saved = {(e.get(url_key) or '').strip() for e in saved}
+        for entry in getattr(self, fieldname).entries:
+            url_field = getattr(entry.form, url_key)
+            url = (url_field.data or '').strip()
+            if not url or url in already_saved:
+                continue
+            ok, reason = getattr(validate_url, check_name)(url)
+            if not ok:
+                # On the URL's own field, that is where the page shows the errors of these lists
+                url_field.errors = list(url_field.errors) + [reason]
+                raise ValidationError(reason)
 
 class globalSettingsApplicationUIForm(Form):
     open_diff_in_new_tab = BooleanField(_l("Open 'History' page in a new tab"), default=True, validators=[validators.Optional()])
     socket_io_enabled = BooleanField(_l('Realtime UI Updates Enabled'), default=True, validators=[validators.Optional()])
     favicons_enabled = BooleanField(_l('Favicons Enabled'), default=True, validators=[validators.Optional()])
+    pin_new_until_checked = BooleanField(_l('Pin new items until they are checked the first time'), default=False, validators=[validators.Optional()])
     use_page_title_in_list = BooleanField(_l('Use page <title> in watch overview list')) #BooleanField=True
     use_share_watch = BooleanField(_l('Enable watch "sharing"'))
     timeago_format = SelectField(_l('Relative time format'),
                                  choices=[('long', _l('Long (1 minute ago)')), ('short', _l('Short (1m ago)'))],
                                  default='long', validators=[validators.Optional()])
+    # Not a checkbox: "Default" leaves the choice to whatever sets the look of the page, and is on without a skin
+    watchlist_status_column = SelectField(_l('Status column'),
+                                          choices=[('', _l('Default')), ('on', _l('On')), ('off', _l('Off'))],
+                                          default='', validators=[validators.Optional()])
     sidebar_mode = SelectField(_l('Navigation sidebar'),
                                choices=MENU_SIDEBAR_ACTIONMODES,
                                default=MENU_SIDEBAR_ACTIONMODES_DEFAULT, validators=[validators.Optional()])
+    # Which way the page runs, see flask_app.page_direction
+    text_direction = SelectField(_l('Text direction'),
+                                 choices=[('auto', _l('Auto')), ('ltr', _l('Left to right')), ('rtl', _l('Right to left'))],
+                                 default='auto', validators=[validators.Optional()])
+    # The installed skins are added by the settings view, see changedetectionio/skins
+    skin = SelectField(_l('Skin'), choices=[('', _l('Default'))], default='', validators=[validators.Optional()])
 
 # datastore.data['settings']['application']..
 class globalSettingsApplicationForm(commonSettingsForm):
 
     api_access_token_enabled = BooleanField(_l('API access token security check enabled'), default=True, validators=[validators.Optional()])
     empty_pages_are_a_change =  BooleanField(_l('Treat empty pages as a change?'), default=False)
-    fetch_backend = RadioField(_l('Fetch Method'), default="html_requests", choices=content_fetchers.available_fetchers(), validators=[ValidateContentFetcherIsReady()])
+    fetch_backend = RadioField(_l('Fetch Method'), default="html_requests", choices=content_fetchers.available_fetchers(), widget=FetcherRadioWidget(), validators=[ValidateContentFetcherIsReady()])
     global_ignore_text = StringListField(_l('Ignore Text'), [ValidateListRegex()])
     global_subtractive_selectors = StringListField(_l('Remove elements'), [ValidateCSSJSONXPATHInput(allow_json=False)])
     ignore_whitespace = BooleanField(_l('Ignore whitespace'))

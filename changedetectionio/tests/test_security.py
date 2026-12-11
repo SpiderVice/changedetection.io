@@ -10,6 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from changedetectionio.tests.util import set_modified_response
 from .util import live_server_setup, wait_for_all_checks, delete_all_watches
 from .. import strtobool
+from ..guard import guard_enabled
 
 
 def set_original_response(datastore_path):
@@ -53,6 +54,29 @@ def test_favicon(client, live_server, measure_memory_usage, datastore_path):
     # Traverse by filename protection
     res = client.get(url_for('static_content', group='js', filename='../styles/styles.css'))
     assert res.status_code != 200
+
+def test_svg_favicon_is_served_sandboxed(client, live_server, measure_memory_usage, datastore_path):
+    """A favicon is the watched site's file, served from our origin. An SVG one can hold script that would run
+    when its address is opened as a page: both the UI's and the API's answer say sandbox, and nosniff."""
+    import base64
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><script>fetch("/settings")</script></svg>'
+    datastore = client.application.config.get('DATASTORE')
+    uuid = datastore.add_watch(url=url_for('test_endpoint', _external=True))
+    datastore.data['watching'][uuid].bump_favicon(url="favicon.svg", favicon_base_64=base64.b64encode(svg).decode(),
+                                                  mime_type='image/svg+xml')
+    api_key = datastore.data['settings']['application'].get('api_access_token')
+
+    for res in (client.get(url_for('static_content', group='favicon', filename=uuid)),
+                client.get(url_for('watchfavicon', uuid=uuid), headers={'x-api-key': api_key})):
+        assert res.status_code == 200
+        assert res.data == svg
+        assert res.headers['Content-Type'].startswith('image/svg+xml')
+        csp = res.headers['Content-Security-Policy']
+        assert 'sandbox' in csp and "default-src 'none'" in csp
+        assert res.headers['X-Content-Type-Options'] == 'nosniff'
+
+    delete_all_watches(client)
+
 
 def test_favicon_inline_data_uri(client, live_server, measure_memory_usage, datastore_path):
     """
@@ -340,12 +364,15 @@ def test_login_redirect_safe_urls(client, live_server, measure_memory_usage, dat
     assert b'value="/evil.com' not in res.data
     assert b'name="redirect"' in res.data
 
+    # With flaskapi-guard enabled it refuses these attack URLs itself with a 400
+    login_ok_codes = (200, 400) if guard_enabled() else (200,)
+
     # Test 4: Double-slash attack should be blocked
     res = client.get(
         url_for("login", redirect="//evil.com"),
         follow_redirects=False
     )
-    assert res.status_code == 200
+    assert res.status_code in login_ok_codes
     # Should not have the malicious URL in the redirect input value
     assert b'value="//evil.com"' not in res.data
 
@@ -354,7 +381,7 @@ def test_login_redirect_safe_urls(client, live_server, measure_memory_usage, dat
         url_for("login", redirect="javascript:alert(document.domain)"),
         follow_redirects=False
     )
-    assert res.status_code == 200
+    assert res.status_code in login_ok_codes
     # Should not have javascript: in the redirect input value
     assert b'value="javascript:' not in res.data
 
@@ -372,7 +399,7 @@ def test_login_redirect_safe_urls(client, live_server, measure_memory_usage, dat
         url_for("login", redirect="////evil.com"),
         follow_redirects=False
     )
-    assert res.status_code == 200
+    assert res.status_code in login_ok_codes
     # Should not have the malicious URL in the redirect input value
     assert b'value="////evil.com"' not in res.data
 
@@ -597,13 +624,16 @@ def test_static_directory_traversal(client, live_server, measure_memory_usage, d
     The fix changed the regex from r'[^\w.-]+' to r'[^a-z0-9_]+' which blocks dots.
     """
 
+    # With flaskapi-guard enabled it refuses the path traversal itself with a 400
+    blocked_codes = [404, 403, 400] if guard_enabled() else [404, 403]
+
     # Test 1: Direct .. traversal attempt (URL-encoded)
     res = client.get(
         "/static/%2e%2e/flask_app.py",
         follow_redirects=False
     )
     # Should be blocked (404 or 403)
-    assert res.status_code in [404, 403], f"Expected 404/403, got {res.status_code}"
+    assert res.status_code in blocked_codes, f"Expected one of {blocked_codes}, got {res.status_code}"
     # Should NOT contain application source code
     assert b"def static_content" not in res.data
     assert b"changedetection_app" not in res.data
@@ -613,7 +643,7 @@ def test_static_directory_traversal(client, live_server, measure_memory_usage, d
         "/static/../flask_app.py",
         follow_redirects=False
     )
-    assert res.status_code in [404, 403], f"Expected 404/403, got {res.status_code}"
+    assert res.status_code in blocked_codes, f"Expected one of {blocked_codes}, got {res.status_code}"
     assert b"def static_content" not in res.data
 
     # Test 3: Multiple dots traversal

@@ -435,6 +435,9 @@ class model(EntityPersistenceMixin, watch_base):
         from changedetectionio.processors import find_processors
         processor_names = [name for cls, name in find_processors()]
         processor_config_files = {f"{name}.json" for name in processor_names}
+        # and the files plugins keep their settings for this watch in (watch_settings_files hook)
+        from changedetectionio.pluggy_interface import collect_watch_settings_files
+        processor_config_files |= collect_watch_settings_files(self)
 
         # JSON Data, Screenshots, Textfiles (history index and snapshots), HTML in the future etc
         # But preserve processor config files (they're configuration, not history data)
@@ -508,7 +511,7 @@ class model(EntityPersistenceMixin, watch_base):
         # the others fall back to html_requests (same as resolve_content_fetcher() does at fetch time)
         if self.is_pdf:
             from changedetectionio import content_fetchers
-            fetcher_name = self.get('fetch_backend')
+            fetcher_name = self.fetch_backend_after_groups
             if not fetcher_name or fetcher_name == 'system':
                 fetcher_name = self._datastore['settings']['application'].get('fetch_backend')
             if fetcher_name and fetcher_name.startswith('extra_browser_'):
@@ -516,7 +519,21 @@ class model(EntityPersistenceMixin, watch_base):
             if not getattr(getattr(content_fetchers, fetcher_name or '', None), 'supports_pdf', False):
                 return 'html_requests'
 
-        return self.get('fetch_backend')
+        return self.fetch_backend_after_groups
+
+    @property
+    def fetch_backend_after_groups(self):
+        """This watch's fetch method, or the one its groups / a plugin decide for it. 'system' when none of
+        them has one. Same lookup as the check itself uses (pluggy_interface.resolve_fetch_route).
+
+        Not a _private name: pickling a watch (__getstate__) stores every single-underscore attribute."""
+        # This object only holds the datastore's data, the lookup needs the datastore itself
+        from changedetectionio import flask_app
+        datastore = getattr(flask_app, 'datastore', None)
+        if datastore is None:
+            return self.get('fetch_backend')
+        from changedetectionio.pluggy_interface import resolve_fetch_route
+        return resolve_fetch_route(self, datastore)['fetch_backend']
 
     @property
     def fetcher_supports_screenshots(self):
@@ -553,6 +570,23 @@ class model(EntityPersistenceMixin, watch_base):
     def label(self):
         # Used for sorting, display, etc
         return self.get('title') or self.get('page_title') or self.link
+
+    @property
+    def shows_page_title_in_list(self):
+        """The page's <title> is shown for this watch in the watch list and the RSS feeds: the watch's own Yes or
+        No, the system setting when the watch leaves it on "Default" (None)."""
+        own = self.get('use_page_title_in_list')
+        if own is not None:
+            return bool(own)
+        return bool(self._datastore['settings']['application'].get('ui', {}).get('use_page_title_in_list'))
+
+    @property
+    def list_label(self):
+        """What the watch is called in the watch list and the RSS feeds. The watch's own title always wins, the
+        page's <title> only counts when shows_page_title_in_list, the link is the last resort."""
+        if self.shows_page_title_in_list:
+            return self.label
+        return self.get('title') or self.link
 
     @property
     def last_changed(self):
@@ -1268,6 +1302,25 @@ class model(EntityPersistenceMixin, watch_base):
     def toggle_pause(self):
         self['paused'] ^= True
 
+    def toggle_pin(self):
+        # 'pinned' is not one of the keys every watch has (model/__init__.py): only a pinned watch carries
+        # it, so the many that are not pinned cost nothing in memory or in their watch.json
+        if self.get('pinned'):
+            self.pop('pinned', None)
+        else:
+            self['pinned'] = True
+
+    @property
+    def is_pinned(self):
+        """Kept at the top of the watch list, whatever the list is sorted by: pinned by hand, or not checked
+        yet while Settings > UI "Pin new items until they are checked the first time" is on (so one that was
+        just added is not lost in a long list)."""
+        if self.get('pinned'):
+            return True
+        if not self.get('last_checked'):
+            return bool(self._datastore['settings']['application'].get('ui', {}).get('pin_new_until_checked'))
+        return False
+
     def mute(self):
         self['notification_muted'] = True
 
@@ -1324,34 +1377,44 @@ class model(EntityPersistenceMixin, watch_base):
 
 
     def extract_regex_from_all_history(self, regex):
+        """Run the regex over every text snapshot, the matches go to a CSV in the watch's data dir.
+
+        :return: the CSV filename, or False when nothing matched
+        :raises ValueError: the regex is invalid or longer than FIND_CHANGE_MAX_PATTERN
+        :raises TimeoutError: the regex took longer than REGEX_TIMEOUT_SECONDS on one snapshot (catastrophic
+            backtracking), the rest of the history is not scanned
+        """
         import csv
-        import re
         import datetime
+        # The 'regex' package enforces the timeout inside the matcher, so it works in any thread
+        import regex as regex_lib
+        from changedetectionio.jinja2_custom.plugins import regex as regex_plugin
+
+        if len(regex) > self.FIND_CHANGE_MAX_PATTERN:
+            raise ValueError(f"The regex is too long, at most {self.FIND_CHANGE_MAX_PATTERN} characters")
+        try:
+            compiled = regex_lib.compile(regex, regex_lib.MULTILINE)
+        except regex_lib.error as e:
+            raise ValueError(f"Invalid regex: {e}")
+        timeout = regex_plugin.REGEX_TIMEOUT_SECONDS
+
         csv_output_filename = False
         csv_writer = False
         f = None
 
-        # self.history will be keyed with the full path
-        for k, fname in self.history.items():
-            if os.path.isfile(fname):
-                if True:
+        try:
+            # self.history will be keyed with the full path
+            for k, fname in self.history.items():
+                if os.path.isfile(fname):
                     contents = self.get_history_snapshot(timestamp=k)
-                    res = re.findall(regex, contents, re.MULTILINE)
+                    res = compiled.findall(contents, timeout=timeout)
                     if res:
                         if not csv_writer:
                             # A file on the disk can be transferred much faster via flask than a string reply
                             csv_output_filename = f"report-{self.get('uuid')}.csv"
                             f = open(os.path.join(self.data_dir, csv_output_filename), 'w')
-                            # @todo some headers in the future
-                            #fieldnames = ['Epoch seconds', 'Date']
-                            csv_writer = csv.writer(f,
-                                                    delimiter=',',
-                                                    quotechar='"',
-                                                    quoting=csv.QUOTE_MINIMAL,
-                                                    #fieldnames=fieldnames
-                                                    )
+                            csv_writer = csv.writer(f, delimiter=',', quotechar='"', quoting=csv.QUOTE_MINIMAL)
                             csv_writer.writerow(['Epoch seconds', 'Date'])
-                            # csv_writer.writeheader()
 
                         date_str = datetime.datetime.fromtimestamp(int(k)).strftime('%Y-%m-%d %H:%M:%S')
                         for r in res:
@@ -1359,11 +1422,11 @@ class model(EntityPersistenceMixin, watch_base):
                             if isinstance(r, str):
                                 row.append(r)
                             else:
-                                row+=r
+                                row += r
                             csv_writer.writerow(row)
-
-        if f:
-            f.close()
+        finally:
+            if f:
+                f.close()
 
         return csv_output_filename
 
@@ -1678,7 +1741,8 @@ class model(EntityPersistenceMixin, watch_base):
 
             if self.get('last_notification_error'):
                 txt = safe_jinja.render_fully_escaped(self.get('last_notification_error'))
-                result = f'<div class="notification-error"><a href="{url_for("settings.notification_logs")}">{txt}</a></div>'
+                # To what was sent, tried and failed for this watch only
+                result = f'<div class="notification-error"><a href="{url_for("settings.notifications.queue", watch=self.get("uuid"))}">{txt}</a></div>'
                 output.append(result)
 
         else:

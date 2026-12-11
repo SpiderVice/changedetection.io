@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 
 from changedetectionio.browser_steps.browser_steps import browser_steps_get_valid_steps
@@ -22,8 +23,13 @@ class difference_detection_processor():
     xpath_data = None
     preferred_proxy = None
     screenshot_format = SCREENSHOT_FORMAT_JPEG
+    preferred_diff_mode = None  # 'line', 'word', or None for the notification format default
     last_raw_content_checksum = None
     worker_id = None
+    # The 'item' dict this check was queued with ({'uuid': .., plus any one-shot options such as
+    # 'record_har' or 'proxy'}), set by the worker and handed on to the fetcher in call_browser(). Options in
+    # here apply to this one check only and are never stored on the watch.
+    queued_metadata = None
 
     def __init__(self, datastore, watch_uuid, worker_id=None):
         self.datastore = datastore
@@ -172,6 +178,31 @@ class difference_detection_processor():
         logger.info(f"Using preloaded Add-Watch snapshot for {self.watch.get('uuid')} - skipping network fetch")
         return True
 
+    def _proxy_for_this_check(self):
+        """The proxy key to fetch with: a one-shot 'proxy' this check was queued with (queued_metadata), else the
+        watch's/system's. The one-shot value is only ever a key of the configured proxy list, or 'no-proxy' for a
+        direct connection - never a URL, so whoever queues a check can't send it through a proxy of their own."""
+        one_shot = (self.queued_metadata or {}).get('proxy')
+        if one_shot == 'no-proxy':
+            return None
+        if one_shot:
+            if one_shot in (self.datastore.proxy_list or {}):
+                logger.info(f"[{self.watch_uuid}] Using proxy '{one_shot}' for this check only")
+                return one_shot
+            logger.warning(f"[{self.watch_uuid}] Ignoring one-shot proxy '{one_shot}', it is not a configured proxy")
+
+        # A group that decides the proxy with one that is gone: say so on the watch, never fetch through another
+        # proxy (or none) without saying
+        from changedetectionio.model.group_settings import group_with_proxy_that_is_gone
+        gone = group_with_proxy_that_is_gone(self.watch, self.datastore)
+        if gone:
+            from changedetectionio.processors.exceptions import ProcessorException
+            raise ProcessorException(
+                message=f"Group '{gone.group.get('title')}' tried to use proxy key '{gone.value}' "
+                        f"but it doesn't exist anymore, please fix the group",
+                url=self.watch.link)
+        return self.datastore.get_preferred_proxy_for_watch(uuid=self.watch.get('uuid'))
+
     async def call_browser(self, preferred_proxy_id=None):
 
         from requests.structures import CaseInsensitiveDict
@@ -181,9 +212,30 @@ class difference_detection_processor():
         # Scheme allowlist (file:// etc), parser-differential and private/reserved IP checks.
         await self.validate_url_is_fetchable()
 
+        # Several groups that decide this watch's fetch method, proxy or recheck time differently: say so on the
+        # watch before anything is fetched, never pick one of them by the order they happen to be in
+        from changedetectionio.model.group_settings import WatchConfigConflict, watch_check_conflict_proxy_request_timecheck
+        try:
+            watch_check_conflict_proxy_request_timecheck(self.watch.get('uuid'), self.datastore)
+        except WatchConfigConflict as e:
+            from changedetectionio.processors.exceptions import ProcessorException
+            raise ProcessorException(message=e.message, url=url)
+
         # Proxy ID "key"
-        preferred_proxy_id = preferred_proxy_id if preferred_proxy_id else self.datastore.get_preferred_proxy_for_watch(
-            uuid=self.watch.get('uuid'))
+        preferred_proxy_id = preferred_proxy_id if preferred_proxy_id else self._proxy_for_this_check()
+
+        # A group that decides the fetch method with one that is gone (its plugin is no longer installed, the
+        # custom browser was deleted): say so on the watch, never fetch with something else without saying
+        from changedetectionio.content_fetchers import fetch_backend_exists
+        from changedetectionio.pluggy_interface import resolve_fetch_route
+        route = resolve_fetch_route(self.watch, self.datastore)
+        decided_by = route['changed_by'].get('fetch_backend') or {}
+        if decided_by.get('group_uuid') and not fetch_backend_exists(route['fetch_backend'], self.datastore):
+            from changedetectionio.processors.exceptions import ProcessorException
+            raise ProcessorException(
+                message=f"Group '{decided_by.get('label')}' tried to use fetch method '{route['fetch_backend']}' "
+                        f"but it doesn't exist, please fix the group",
+                url=url)
 
         # Resolve which content fetcher this watch should use. This is the single source of
         # truth (watch -> group -> system, extra_browser_/pdf/browser_steps overrides etc);
@@ -196,6 +248,18 @@ class difference_detection_processor():
         plugin_choice = await self._plugin_fetcher_choice(prefer_fetch_backend, failed_fetch=None, tried=())
         if plugin_choice:
             fetcher_obj, prefer_fetch_backend, custom_browser_connection_url = plugin_choice
+
+        # A proxy or browser that was added in Settings is somebody's input like the watch URL is: not at a
+        # private address, unless that is allowed. (Looks the hostname up, so not on the event loop.)
+        refused, checked_proxy_url, checked_browser_url = await asyncio.get_running_loop().run_in_executor(
+            None, self.settings_endpoints_checked, self.datastore, preferred_proxy_id,
+            custom_browser_connection_url if not plugin_choice else None)
+        if refused:
+            raise Exception(refused)
+        # What a browser connects to itself: by the address that was checked, not by a hostname it looks up again
+        self._checked_proxy_urls = {preferred_proxy_id: checked_proxy_url}
+        if not plugin_choice:
+            custom_browser_connection_url = checked_browser_url
 
         self.fetcher = self._new_fetcher(fetcher_obj, prefer_fetch_backend, custom_browser_connection_url,
                                          preferred_proxy_id)
@@ -232,6 +296,22 @@ class difference_detection_processor():
             request_body = jinja_render(template_str=request_body)
 
         request_method = self.watch.get('method')
+
+        # Plugins have the last word on the request, e.g. an Authorization header (fetch_request_alter hook)
+        from changedetectionio.pluggy_interface import apply_fetch_request_alter
+        plugin_request = {
+            'headers': request_headers,
+            'method': request_method,
+            'body': request_body,
+            'url': url,
+            'proxy_url': self.fetcher.selected_proxy_url,
+            'fetcher': prefer_fetch_backend,
+        }
+        await apply_fetch_request_alter(self.watch, self.datastore, plugin_request)
+        request_headers = plugin_request['headers']
+        request_method = plugin_request['method']
+        request_body = plugin_request['body']
+
         ignore_status_codes = self.watch.get('ignore_status_codes', False)
 
         # Requests for PDF's, images etc should be passwd the is_binary flag
@@ -328,13 +408,72 @@ class difference_detection_processor():
                 failed_fetch, failed_backend = e, backend_name
         raise failed_fetch
 
+    @staticmethod
+    def settings_endpoints_checked(datastore, preferred_proxy_id, extra_browser_connection_url):
+        """(refusal, proxy_url, browser_connection_url) for the proxy and the browser of a check.
+
+        refusal: why this check may not use its proxy or its browser, None when it may.
+        The two URLs are what to connect to: as they were set up, or when they were added in Settings ("Extra
+        Proxies", "Extra Browsers") with the hostname replaced by its checked address, so that a browser (which
+        does its own DNS lookup) can not be answered with some other address.
+
+        A proxy from proxies.json and a browser from the environment are the operator's own, are very often on
+        the private network, and are left as they are."""
+        import socket
+        from changedetectionio.restricted_address_guard import RestrictedAddressRefused, pin_to_checked_address
+        from changedetectionio.validate_url import (is_settings_browser_url_allowed, is_settings_proxy_url_allowed,
+                                                    settings_browser_refusal_message, settings_proxy_refusal_message,
+                                                    _private_addresses_allowed_by)
+
+        def checked(url, is_allowed, override_env, refusal_message):
+            ok, reason = is_allowed(url)
+            if not ok or _private_addresses_allowed_by(override_env):
+                return (None if ok else reason), url
+            try:
+                return None, pin_to_checked_address(url)
+            except RestrictedAddressRefused:
+                # Public a moment ago for the check above, private now
+                return refusal_message(), url
+            except (socket.gaierror, UnicodeError):
+                # Does not resolve: left for the connection to fail on with its own error
+                return None, url
+
+        proxy = (datastore.proxy_list or {}).get(preferred_proxy_id) if preferred_proxy_id else None
+        proxy_url = proxy.get('url') if proxy else None
+        if proxy_url and proxy.get('from_settings'):
+            refusal, proxy_url = checked(proxy_url, is_settings_proxy_url_allowed, 'ALLOW_PROXIES_IANA_PRIVATE',
+                                         settings_proxy_refusal_message)
+            if refusal:
+                return refusal, None, None
+        if extra_browser_connection_url:
+            refusal, extra_browser_connection_url = checked(extra_browser_connection_url, is_settings_browser_url_allowed,
+                                                            'ALLOW_BROWSERS_IANA_PRIVATE', settings_browser_refusal_message)
+            if refusal:
+                return refusal, None, None
+        return None, proxy_url, extra_browser_connection_url
+
+    @staticmethod
+    def settings_endpoints_refusal(datastore, preferred_proxy_id, extra_browser_connection_url):
+        """Why this check may not use its proxy or its browser, or None when it may."""
+        return difference_detection_processor.settings_endpoints_checked(
+            datastore, preferred_proxy_id, extra_browser_connection_url)[0]
+
     def _new_fetcher(self, fetcher_obj, backend_name, custom_browser_connection_url, preferred_proxy_id):
         """An instance of fetcher_obj set up for this watch: proxy, browser steps, render delay, JS to run."""
         proxy_url = None
+        proxy_may_be_private = True
         if preferred_proxy_id:
             # Custom browser endpoints should NOT have a proxy added
             if not backend_name.startswith('extra_browser_'):
-                proxy_url = self.datastore.proxy_list.get(preferred_proxy_id).get('url')
+                proxy = self.datastore.proxy_list.get(preferred_proxy_id)
+                proxy_url = proxy.get('url')
+                # The plain HTTP fetcher connects to its proxy itself, with the address checked as it does.
+                # Everything else hands the proxy to a browser: by its checked address.
+                if backend_name != 'html_requests':
+                    proxy_url = getattr(self, '_checked_proxy_urls', {}).get(preferred_proxy_id) or proxy_url
+                if proxy.get('from_settings'):
+                    from changedetectionio.validate_url import settings_proxies_may_be_private
+                    proxy_may_be_private = settings_proxies_may_be_private()
                 logger.debug(f"Selected proxy key '{preferred_proxy_id}' as proxy URL '{redact_proxy_url(proxy_url)}' for {self.watch.link}")
             else:
                 logger.debug("Skipping adding proxy data when custom Browser endpoint is specified. ")
@@ -352,6 +491,13 @@ class difference_detection_processor():
         # Stamp the resolved backend name so downstream consumers (processors, plugins)
         # can read it directly instead of re-deriving it from the fetcher class name.
         fetcher.backend_name = backend_name
+        # and the proxy, for plugins that send their own requests for this check (fetch_request_alter hook)
+        fetcher.selected_proxy_url = proxy_url
+        # False: the address its proxy really connects to is checked too (a hostname can answer with a public
+        # address when it is checked and a private one when it is connected to)
+        fetcher.proxy_may_be_private = proxy_may_be_private
+        fetcher.watch_data_dir = self.watch.data_dir
+        fetcher.queued_metadata = self.queued_metadata
 
         if self.watch.has_browser_steps:
             fetcher.browser_steps = browser_steps_get_valid_steps(self.watch.get('browser_steps', []))
@@ -415,7 +561,8 @@ class difference_detection_processor():
         import os
 
         watch = self.datastore.data['watching'].get(self.watch_uuid)
-        data_dir = watch.data_dir
+        # The watch can be deleted while its check is still running
+        data_dir = watch.data_dir if watch else None
 
         if not data_dir:
             return {}
@@ -447,6 +594,9 @@ class difference_detection_processor():
         import os
 
         watch = self.datastore.data['watching'].get(self.watch_uuid)
+        if not watch:
+            # Deleted while its check was still running, nothing to save to
+            return
         data_dir = watch.data_dir
 
         if not data_dir:
