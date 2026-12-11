@@ -12,8 +12,9 @@
 name: "CodeQL"
 
 on:
-  schedule:
-    - cron: '27 9 * * 4'
+  push:
+    branches:
+      - '**'
 
 permissions:
   contents: read
